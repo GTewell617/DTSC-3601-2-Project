@@ -4,7 +4,6 @@ import os
 
 
 def clean_nc_housing():
-    # Replace with your actual CSV filename
     file_path = "data/raw/nc_housing.csv"
 
     # Load the dataset
@@ -30,7 +29,7 @@ def clean_nc_housing():
         (df["last_sold_date"] <= "2026-10-26")
     ].copy()
 
-    # Select columns for the model
+    # Select columns
     columns = [
         "id",
         "county_fips",
@@ -78,7 +77,7 @@ def clean_nc_housing():
         "last_sold_price"
     ])
 
-    # Remove clearly unrealistic values
+    # Remove unrealistic values
     df = df[
         (df["beds"].between(1, 10)) &
         (df["baths"].between(1, 10)) &
