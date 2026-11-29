@@ -53,31 +53,6 @@ CHARLOTTE_COUNTIES = {
 GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/geographies/onelineaddress"
 CENSUS_ACS_URL = "https://api.census.gov/data/2024/acs/acs5"
 
-# ===========================================================================
-# >>> API KEY GOES HERE <<<
-#
-# Recommended (safe): create a file .streamlit/secrets.toml in the repo root containing
-#     CENSUS_API_KEY = "your-key-here"
-# and add .streamlit/secrets.toml to .gitignore. On Streamlit Cloud, paste the
-# same line into the app's Settings -> Secrets instead.
-#
-# Quick local testing only: paste the key between the quotes below.
-# Do NOT commit the file to GitHub with a key pasted here.
-# ===========================================================================
-CENSUS_API_KEY = ""
-
-
-def get_api_key() -> str:
-    """Use the key from secrets.toml, then the CENSUS_API_KEY environment
-    variable (what collect_census.py uses), then the value pasted above."""
-    import os
-    try:
-        if "CENSUS_API_KEY" in st.secrets:
-            return str(st.secrets["CENSUS_API_KEY"]).strip()
-    except Exception:  # no secrets.toml file
-        pass
-    return os.environ.get("CENSUS_API_KEY", CENSUS_API_KEY).strip()
-
 st.set_page_config(page_title="NC Housing Value Predictor", page_icon="🏠", layout="centered")
 
 
