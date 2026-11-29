@@ -7,6 +7,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 
@@ -139,6 +140,38 @@ results.append(train_and_evaluate(
         n_jobs=-1
     ),
     "models/nc_enhanced_forest.pkl"
+))
+
+# Baseline Gradient Boosting
+results.append(train_and_evaluate(
+    "Baseline Gradient Boosting",
+    baseline_features,
+    HistGradientBoostingRegressor(
+        max_iter=300,
+        learning_rate=0.1,
+        max_depth=10,
+        min_samples_leaf=20,
+        l2_regularization=1.0,
+        early_stopping=False,
+        random_state=42
+    ),
+    "models/nc_baseline_gboost.pkl"
+))
+
+# Enhanced Gradient Boosting
+results.append(train_and_evaluate(
+    "Enhanced Gradient Boosting",
+    enhanced_features,
+    HistGradientBoostingRegressor(
+        max_iter=300,
+        learning_rate=0.1,
+        max_depth=10,
+        min_samples_leaf=20,
+        l2_regularization=1.0,
+        early_stopping=False,
+        random_state=42
+    ),
+    "models/nc_enhanced_gboost.pkl"
 ))
 
 # Save feature lists for the future demo
