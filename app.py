@@ -11,8 +11,6 @@ How it works:
      (no key needed), which returns lat/lng and the county FIPS code.
   3. County-level Census / FHFA values and the latest mortgage rate are looked
      up from the project's processed data, matching combined_nc_data.py.
-     If a Census API key is set (see "API KEY GOES HERE"), the Census values
-     are fetched live from the Census ACS API instead.
   4. The Enhanced Random Forest (models/nc_enhanced_forest.pkl, saved by
      src/train_nc_combined_models.py) predicts the sale price.
 """
@@ -51,7 +49,6 @@ CHARLOTTE_COUNTIES = {
 }
 
 GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/geographies/onelineaddress"
-CENSUS_ACS_URL = "https://api.census.gov/data/2024/acs/acs5"
 
 st.set_page_config(page_title="NC Housing Value Predictor", page_icon="🏠", layout="centered")
 
@@ -122,42 +119,12 @@ def geocode_address(address: str) -> dict | None:
     }
 
 
-@st.cache_data(show_spinner=False, ttl=24 * 3600)
-def fetch_census_county(county_fips: str, api_key: str) -> dict | None:
-    """Live county values from the Census ACS API (same variables as collect_census.py)."""
-    params = {
-        "get": "B19013_001E,B01003_001E,B25058_001E,B25001_001E",
-        "for": f"county:{county_fips[2:]}",
-        "in": f"state:{county_fips[:2]}",
-        "key": api_key,
-    }
-    resp = requests.get(CENSUS_ACS_URL, params=params, timeout=20, allow_redirects=False)
-    resp.raise_for_status()
-    header, values = resp.json()[0], resp.json()[1]
-    data = dict(zip(header, values))
-    out = {}
-    for col, name in [("B19013_001E", "median_income"), ("B01003_001E", "population"),
-                      ("B25058_001E", "median_rent"), ("B25001_001E", "housing_units")]:
-        v = pd.to_numeric(data.get(col), errors="coerce")
-        out[name] = float("nan") if pd.isna(v) or v < 0 else float(v)
-    return out
-
-
-def county_economics(ref: pd.DataFrame, county_fips: str, api_key: str) -> tuple[dict, str]:
-    """Census + FHFA values for the county, and the most recent mortgage rate in the data.
-    With an API key, the Census values come live from the API; otherwise from the data file."""
+def county_economics(ref: pd.DataFrame, county_fips: str) -> dict:
+    """Census + FHFA values for the county, and the most recent mortgage rate in the data."""
     rows = ref[ref["county_fips"] == county_fips]
     values = rows[COUNTY_FEATURES].iloc[0].to_dict() if not rows.empty else {f: None for f in COUNTY_FEATURES}
     values["mortgage_rate"] = ref.sort_values("last_sold_date")["mortgage_rate"].dropna().iloc[-1]
-
-    census_source = "project data file"
-    if api_key:
-        try:
-            values.update(fetch_census_county(county_fips, api_key))
-            census_source = "live Census API"
-        except Exception:
-            census_source = "project data file (Census API request failed - check the key)"
-    return values, census_source
+    return values
 
 
 # ---------------------------------------------------------------------------
@@ -172,10 +139,6 @@ st.write(
 
 ref_df, ref_source = load_reference_data()
 model, model_features, is_demo_model = load_model()
-
-if not get_api_key():
-    st.caption("No Census API key set, so county Census values come from the project's data file. "
-               "Add your key where marked in app.py to use live Census data.")
 
 if is_demo_model:
     st.info(
@@ -223,7 +186,7 @@ if submitted:
         st.warning(f"{geo['county_name']} isn't in the Charlotte metro area, "
                    "but it's in NC, so here's an estimate anyway.")
 
-    econ, census_source = county_economics(ref_df, geo["county_fips"], get_api_key())
+    econ = county_economics(ref_df, geo["county_fips"])
 
     row = {
         "beds": beds, "baths": baths, "sqft": sqft, "lot_sqft": lot_sqft,
@@ -253,6 +216,6 @@ if submitted:
 
     st.caption(
         f"Model: {'demo Random Forest (sample data)' if is_demo_model else 'Enhanced Random Forest'} · "
-        f"County data: {ref_source}; Census values from {census_source}. This is a retrospective estimate from 2024 data "
+        f"County data: {ref_source}. This is a retrospective estimate from 2024 data "
         "(see Current Limitations in docs/functions.md), not an appraisal."
     )
