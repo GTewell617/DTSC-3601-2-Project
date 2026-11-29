@@ -1,7 +1,9 @@
 
-import pandas as pd
+from s3_utils import read_csv
 
-df = pd.read_csv(
+
+# Load the combined dataset from S3
+df = read_csv(
     "data/processed/nc_housing_combined_2024.csv",
     low_memory=False
 )

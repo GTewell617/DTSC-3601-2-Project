@@ -1,6 +1,8 @@
+
 import os
 import requests
 import pandas as pd
+from s3_utils import write_csv
 
 
 def collect_fred_data():
@@ -41,17 +43,16 @@ def collect_fred_data():
     return df
 
 
-
 if __name__ == "__main__":
     mortgage_data = collect_fred_data()
 
     print(mortgage_data.head())
     print("Total observations:", len(mortgage_data))
 
-    # Save data as CSV
-    mortgage_data.to_csv(
-        "data/raw/fred_mortgage_rates.csv",
-        index=False
+    # Save data as CSV to S3
+    write_csv(
+        mortgage_data,
+        "data/raw/fred_mortgage_rates.csv"
     )
 
-    print("FRED data saved successfully!")
+    print("FRED data saved to S3 successfully!")

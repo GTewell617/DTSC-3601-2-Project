@@ -2,6 +2,7 @@
 import os
 import requests
 import pandas as pd
+from s3_utils import write_csv
 
 
 def collect_census_data():
@@ -30,12 +31,11 @@ def collect_census_data():
 
     if response.status_code in (301, 302, 303, 307, 308):
         raise RuntimeError(
-        "Census API redirected the request. "
-        "Check whether the API key is valid and activated."
-    )
+            "Census API redirected the request. "
+            "Check whether the API key is valid and activated."
+        )
 
     response.raise_for_status()
-
 
     # Convert the response into JSON
     try:
@@ -80,18 +80,16 @@ def collect_census_data():
     return df
 
 
-
 if __name__ == "__main__":
     housing_data = collect_census_data()
 
     print(housing_data.head())
     print("Total counties:", len(housing_data))
 
-    # Save the collected data
-    housing_data.to_csv(
-        "data/raw/census_housing_2024.csv",
-        index=False
+    # Save the collected data to S3
+    write_csv(
+        housing_data,
+        "data/raw/census_housing_2024.csv"
     )
 
-    print("Census data saved successfully!")
-
+    print("Census data saved to S3 successfully!")

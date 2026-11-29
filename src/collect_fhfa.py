@@ -1,11 +1,12 @@
 
 import pandas as pd
+from s3_utils import read_excel, write_csv
 
 
 def collect_fhfa_data():
-    # Read the FHFA Excel file
+    # Read the FHFA Excel file from S3
     file_path = "data/raw/hpi_at_county.xlsx"
-    df = pd.read_excel(file_path, header=5)
+    df = read_excel(file_path, header=5)
 
     # Select data for 2024
     df["Year"] = pd.to_numeric(df["Year"], errors="coerce")
@@ -55,13 +56,13 @@ def collect_fhfa_data():
 
     print("\nTotal records:", len(df))
 
-    # Save cleaned data
-    df.to_csv(
-        "data/raw/fhfa_county_2024.csv",
-        index=False
+    # Save cleaned data to S3
+    write_csv(
+        df,
+        "data/raw/fhfa_county_2024.csv"
     )
 
-    print("\nFHFA data saved successfully!")
+    print("\nFHFA data saved to S3 successfully!")
 
     return df
 
