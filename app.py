@@ -8,106 +8,135 @@ Place this file in the repo root (next to README.md) and run:
 How it works:
   1. The user enters an address and the home's details.
   2. The address is geocoded with the free U.S. Census Geocoder API
-     (no key needed), which returns lat/lng and the county FIPS code.
-  3. County-level Census / FHFA values and the latest mortgage rate are looked
-     up from the project's processed data, matching combined_nc_data.py.
-  4. The Enhanced Random Forest (models/nc_enhanced_forest.pkl, saved by
-     src/train_nc_combined_models.py) predicts the sale price.
+     (no key needed), which returns lat/lng and the county.
+  3. The final model, Baseline Gradient Boosting, is loaded from AWS S3
+     through src/s3_utils.py and predicts the sale price.
+  4. Optionally, the app also compares the Random Forest and Enhanced
+     Gradient Boosting models. The enhanced models need county economic data,
+     which is read from the Census / FHFA / FRED files in S3.
+
+AWS access:
+  - Locally: use your normal AWS credentials (aws configure, or the
+    AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY environment variables).
+  - Streamlit Cloud: put them in the app's Settings -> Secrets (see bottom of file).
 """
+import os
 from pathlib import Path
 
-import joblib
 import pandas as pd
 import requests
 import streamlit as st
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.impute import SimpleImputer
-from sklearn.pipeline import Pipeline
-
-# ---------------------------------------------------------------------------
-# Paths and feature lists (same names and order as train_nc_combined_models.py)
-# ---------------------------------------------------------------------------
-PROJECT_DIR = Path(__file__).resolve().parent
-MODEL_PATH = PROJECT_DIR / "models" / "nc_enhanced_forest.pkl"
-FEATURES_PATH = PROJECT_DIR / "models" / "nc_enhanced_features.pkl"
-COMBINED_DATA = PROJECT_DIR / "data" / "processed" / "nc_housing_combined_2024.csv"
-SAMPLE_DATA = PROJECT_DIR / "data" / "processed" / "nc_housing_sample.csv"
-
-BASELINE_FEATURES = ["beds", "baths", "sqft", "lot_sqft", "year_built", "lat", "lng"]
-ECONOMIC_FEATURES = [
-    "median_income", "population", "median_rent", "housing_units",
-    "annual_price_change", "house_price_index", "mortgage_rate",
-]
-ENHANCED_FEATURES = BASELINE_FEATURES + ECONOMIC_FEATURES
-COUNTY_FEATURES = ECONOMIC_FEATURES[:-1]  # everything except mortgage_rate
-
-# Charlotte metro counties in NC (FIPS codes)
-CHARLOTTE_COUNTIES = {
-    "37119": "Mecklenburg", "37025": "Cabarrus", "37071": "Gaston",
-    "37179": "Union", "37097": "Iredell", "37109": "Lincoln",
-    "37159": "Rowan", "37045": "Cleveland", "37167": "Stanly",
-}
-
-GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/geographies/onelineaddress"
 
 st.set_page_config(page_title="NC Housing Value Predictor", page_icon="🏠", layout="centered")
 
+# ---------------------------------------------------------------------------
+# AWS credentials from Streamlit Secrets -> environment variables.
+# This must happen BEFORE s3_utils is imported, because s3_utils creates the
+# boto3 client when it is imported. Locally, without a secrets file, this is
+# skipped and boto3 uses your normal AWS configuration.
+# ---------------------------------------------------------------------------
+try:
+    for _name in ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+                  "AWS_DEFAULT_REGION", "S3_BUCKET_NAME"]:
+        if _name in st.secrets:
+            os.environ[_name] = str(st.secrets[_name])
+except Exception:  # no secrets file
+    pass
+
+import sys  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # repo root, like bin/run_demo.py
+from src.s3_utils import BUCKET_NAME, load_model as s3_load_model, read_csv as s3_read_csv  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# Loading data and model (cached so they only load once)
+# Models and features (names match src/train_nc_combined_models.py)
 # ---------------------------------------------------------------------------
-@st.cache_data
-def load_reference_data() -> tuple[pd.DataFrame, str]:
-    """Use the full combined dataset if it exists locally, otherwise the 500-row sample."""
-    if COMBINED_DATA.exists():
-        df = pd.read_csv(COMBINED_DATA, parse_dates=["last_sold_date"], low_memory=False)
-        source = "full 2024 combined dataset"
-    else:
-        df = pd.read_csv(SAMPLE_DATA, parse_dates=["last_sold_date"])
-        source = "500-row sample dataset"
-    df["county_fips"] = (
-        pd.to_numeric(df["county_fips"], errors="coerce").astype("Int64").astype("string").str.zfill(5)
-    )
-    return df, source
+FINAL_MODEL = ("Baseline Gradient Boosting (final model)",
+               "models/nc_baseline_gboost.pkl", "models/nc_baseline_features.pkl")
+COMPARISON_MODELS = [
+    ("Baseline Random Forest", "models/nc_baseline_forest.pkl", "models/nc_baseline_features.pkl"),
+    ("Enhanced Random Forest", "models/nc_enhanced_forest.pkl", "models/nc_enhanced_features.pkl"),
+    ("Enhanced Gradient Boosting", "models/nc_enhanced_gboost.pkl", "models/nc_enhanced_features.pkl"),
+]
+
+BASELINE_FEATURES = ["beds", "baths", "sqft", "lot_sqft", "year_built", "lat", "lng"]
+COUNTY_FEATURES = ["median_income", "population", "median_rent", "housing_units",
+                   "annual_price_change", "house_price_index"]
+
+SAMPLE_DATA = Path(__file__).resolve().parent / "data" / "processed" / "nc_housing_sample.csv"
+GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/geographies/onelineaddress"
+
+# Charlotte metro counties in NC (FIPS codes)
+CHARLOTTE_COUNTIES = {"37119", "37025", "37071", "37179", "37097", "37109", "37159", "37045", "37167"}
 
 
-@st.cache_resource
-def load_model():
-    """Load the trained Enhanced Random Forest. If it hasn't been trained yet
-    (models/ is gitignored), train a small demo model on the sample, like bin/run_demo.py."""
-    if MODEL_PATH.exists():
-        model = joblib.load(MODEL_PATH)
-        features = joblib.load(FEATURES_PATH) if FEATURES_PATH.exists() else ENHANCED_FEATURES
-        return model, features, False
+def format_fips(series: pd.Series) -> pd.Series:
+    """Five-digit county FIPS strings, same as combined_nc_data.py."""
+    return pd.to_numeric(series, errors="coerce").astype("Int64").astype("string").str.zfill(5)
+
+
+# ---------------------------------------------------------------------------
+# Loading from S3 (cached so each file is downloaded once per app start)
+# ---------------------------------------------------------------------------
+@st.cache_resource(show_spinner="Loading model from S3...")
+def load_s3_model(model_key: str, features_key: str):
+    """Returns (model, features). Raises if the files can't be read from S3."""
+    return s3_load_model(model_key), s3_load_model(features_key)
+
+
+@st.cache_resource(show_spinner="Training backup demo model...")
+def load_backup_model():
+    """Used only if S3 can't be reached: a Gradient Boosting model with the final
+    model's settings, trained on the 500-row sample in the repo."""
+    from sklearn.ensemble import HistGradientBoostingRegressor
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import Pipeline
 
     sample = pd.read_csv(SAMPLE_DATA)
     model = Pipeline([
         ("imputer", SimpleImputer(strategy="median")),
-        ("model", RandomForestRegressor(n_estimators=100, max_depth=20,
-                                        min_samples_leaf=3, random_state=42, n_jobs=-1)),
+        ("model", HistGradientBoostingRegressor(max_iter=300, learning_rate=0.1, max_depth=10,
+                                                min_samples_leaf=20, l2_regularization=1.0,
+                                                early_stopping=False, random_state=42)),
     ])
-    model.fit(sample[ENHANCED_FEATURES], sample["last_sold_price"])
-    return model, ENHANCED_FEATURES, True
+    model.fit(sample[BASELINE_FEATURES], sample["last_sold_price"])
+    return model, BASELINE_FEATURES
+
+
+@st.cache_data(show_spinner="Loading county data from S3...")
+def load_county_data() -> tuple[pd.DataFrame, float]:
+    """County Census + FHFA values and the latest 2024 mortgage rate, from the raw
+    S3 files that combined_nc_data.py merges. Only needed for the enhanced models."""
+    census = s3_read_csv("data/raw/census_housing_2024.csv")
+    fhfa = s3_read_csv("data/raw/fhfa_county_2024.csv")
+    fred = s3_read_csv("data/raw/fred_mortgage_rates.csv", parse_dates=["date"])
+
+    for df in (census, fhfa):
+        df["county_fips"] = format_fips(df["county_fips"])
+
+    county = (
+        census[["county_fips", "median_income", "population", "median_rent", "housing_units"]]
+        .drop_duplicates("county_fips")
+        .merge(fhfa[["county_fips", "annual_price_change", "house_price_index"]]
+               .drop_duplicates("county_fips"), on="county_fips", how="left")
+    )
+    fred_2024 = fred[fred["date"].dt.year == 2024].sort_values("date")
+    latest_rate = float(fred_2024["mortgage_rate"].dropna().iloc[-1])
+    return county, latest_rate
 
 
 # ---------------------------------------------------------------------------
-# API call: address -> lat, lng, county FIPS
+# Address lookup (free Census Geocoder, no key)
 # ---------------------------------------------------------------------------
 @st.cache_data(show_spinner=False, ttl=24 * 3600)
 def geocode_address(address: str) -> dict | None:
-    params = {
-        "address": address,
-        "benchmark": "Public_AR_Current",
-        "vintage": "Current_Current",
-        "layers": "Counties",
-        "format": "json",
-    }
+    params = {"address": address, "benchmark": "Public_AR_Current",
+              "vintage": "Current_Current", "layers": "Counties", "format": "json"}
     resp = requests.get(GEOCODER_URL, params=params, timeout=20)
     resp.raise_for_status()
     matches = resp.json().get("result", {}).get("addressMatches", [])
     if not matches:
         return None
-
     m = matches[0]
     county = m["geographies"]["Counties"][0]
     return {
@@ -119,32 +148,27 @@ def geocode_address(address: str) -> dict | None:
     }
 
 
-def county_economics(ref: pd.DataFrame, county_fips: str) -> dict:
-    """Census + FHFA values for the county, and the most recent mortgage rate in the data."""
-    rows = ref[ref["county_fips"] == county_fips]
-    values = rows[COUNTY_FEATURES].iloc[0].to_dict() if not rows.empty else {f: None for f in COUNTY_FEATURES}
-    values["mortgage_rate"] = ref.sort_values("last_sold_date")["mortgage_rate"].dropna().iloc[-1]
-    return values
-
-
 # ---------------------------------------------------------------------------
 # Page
 # ---------------------------------------------------------------------------
 st.title("🏠 NC Housing Value Predictor")
 st.write(
-    "Enter a Charlotte-area address and a few details about the home. "
-    "The app estimates its sale price using our Enhanced Random Forest model, "
-    "trained on 2024 NC home sales combined with Census, FHFA and FRED data."
+    "Enter a Charlotte-area address and a few details about the home. The app estimates "
+    "its sale price with our final Baseline Gradient Boosting model, trained on 135,652 "
+    "North Carolina home sales from 2024."
 )
 
-ref_df, ref_source = load_reference_data()
-model, model_features, is_demo_model = load_model()
-
-if is_demo_model:
-    st.info(
-        "Trained model not found in `models/`, so a demo model trained on the "
-        "500-row sample is being used. Run `python3 src/train_nc_combined_models.py` "
-        "for the full model."
+# Load the final model from S3, or fall back to the backup model
+try:
+    final_model, final_features = load_s3_model(FINAL_MODEL[1], FINAL_MODEL[2])
+    using_backup = False
+except Exception as e:
+    final_model, final_features = load_backup_model()
+    using_backup = True
+    st.warning(
+        f"Couldn't load the trained model from S3 bucket `{BUCKET_NAME}`, so a backup model "
+        "trained on the 500-row sample is being used. Check your AWS credentials.\n\n"
+        f"Error: `{type(e).__name__}: {e}`"
     )
 
 with st.form("predict_form"):
@@ -158,6 +182,12 @@ with st.form("predict_form"):
     c4, c5 = st.columns(2)
     sqft = c4.number_input("Living area (sq ft)", min_value=300, max_value=15000, value=2000, step=50)
     lot_sqft = c5.number_input("Lot size (sq ft)", min_value=500, max_value=5_000_000, value=10000, step=500)
+
+    compare = st.checkbox(
+        "Also compare with the Random Forest and Enhanced Gradient Boosting models",
+        disabled=using_backup,
+        help="Loads more models from S3. The Random Forest files are large, so the first run can take a while.",
+    )
 
     submitted = st.form_submit_button("Estimate value", type="primary")
 
@@ -176,46 +206,63 @@ if submitted:
     if geo is None:
         st.error("Couldn't find that address. Try including the city, state and ZIP code.")
         st.stop()
-
     if not geo["county_fips"].startswith("37"):
         st.error(f"That address is in {geo['county_name']}, outside North Carolina. "
                  "The model was trained on NC sales only.")
         st.stop()
-
     if geo["county_fips"] not in CHARLOTTE_COUNTIES:
         st.warning(f"{geo['county_name']} isn't in the Charlotte metro area, "
                    "but it's in NC, so here's an estimate anyway.")
 
-    econ = county_economics(ref_df, geo["county_fips"])
+    house = {"beds": beds, "baths": baths, "sqft": sqft, "lot_sqft": lot_sqft,
+             "year_built": year_built, "lat": geo["lat"], "lng": geo["lng"]}
 
-    row = {
-        "beds": beds, "baths": baths, "sqft": sqft, "lot_sqft": lot_sqft,
-        "year_built": year_built, "lat": geo["lat"], "lng": geo["lng"], **econ,
-    }
-    X = pd.DataFrame([row])[model_features]
-    prediction = float(model.predict(X)[0])
+    # ---- Final model ----
+    X_final = pd.DataFrame([house])[final_features]
+    final_price = float(final_model.predict(X_final)[0])
 
-    # ---- Results ----
     st.success(f"Matched address: **{geo['matched_address']}** ({geo['county_name']})")
+    st.metric("Estimated sale price", f"${final_price:,.0f}")
+    st.caption("Baseline Gradient Boosting" + (" (backup model, sample data)" if using_backup else "")
+               + " · Test-period MAE ≈ $88,000, R² 0.71")
 
-    county_sales = ref_df.loc[ref_df["county_fips"] == geo["county_fips"], "last_sold_price"]
-    m1, m2 = st.columns(2)
-    m1.metric("Estimated sale price", f"${prediction:,.0f}")
-    if len(county_sales) >= 5:
-        median = county_sales.median()
-        m2.metric(f"Median 2024 sale in {geo['county_name']}", f"${median:,.0f}",
-                  delta=f"{(prediction - median) / median:+.0%} vs county median")
+    # ---- Optional comparison ----
+    if compare and not using_backup:
+        rows = [{"Model": FINAL_MODEL[0], "Estimated price": f"${final_price:,.0f}"}]
+        county_row = None
+        for name, model_key, features_key in COMPARISON_MODELS:
+            try:
+                model, features = load_s3_model(model_key, features_key)
+                row = dict(house)
+                if any(f in features for f in COUNTY_FEATURES):
+                    if county_row is None:
+                        county_df, latest_rate = load_county_data()
+                        match = county_df[county_df["county_fips"] == geo["county_fips"]]
+                        county_row = match[COUNTY_FEATURES].iloc[0].to_dict() if not match.empty else {}
+                        county_row["mortgage_rate"] = latest_rate
+                    row.update(county_row)
+                X = pd.DataFrame([row]).reindex(columns=features)  # missing values -> imputer
+                rows.append({"Model": name, "Estimated price": f"${float(model.predict(X)[0]):,.0f}"})
+            except Exception as e:
+                rows.append({"Model": name, "Estimated price": f"Not available ({type(e).__name__})"})
+        st.subheader("Model comparison")
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        st.caption("Enhanced models also use county Census/FHFA data and the latest 2024 mortgage rate.")
 
     st.map(pd.DataFrame({"lat": [geo["lat"]], "lon": [geo["lng"]]}), zoom=13)
 
-    with st.expander("See the inputs the model used"):
-        if any(pd.isna(econ[f]) for f in COUNTY_FEATURES):
-            st.caption("Some county values weren't in the data, so the model filled them "
-                       "with training medians (same imputer used in training).")
-        st.dataframe(X.T.rename(columns={0: "value"}), width="stretch")
+    with st.expander("See the inputs the final model used"):
+        st.dataframe(X_final.T.rename(columns={0: "value"}), width="stretch")
 
-    st.caption(
-        f"Model: {'demo Random Forest (sample data)' if is_demo_model else 'Enhanced Random Forest'} · "
-        f"County data: {ref_source}. This is a retrospective estimate from 2024 data "
-        "(see Current Limitations in docs/functions.md), not an appraisal."
-    )
+    st.caption("This is an estimate based on 2024 sales, not a professional appraisal "
+               "(see Current Limitations in the README).")
+
+# ---------------------------------------------------------------------------
+# Streamlit Cloud secrets (Settings -> Secrets), using your own AWS keys:
+#
+#   AWS_ACCESS_KEY_ID = "..."
+#   AWS_SECRET_ACCESS_KEY = "..."
+#   AWS_DEFAULT_REGION = "us-east-1"
+#
+# Never put real keys in this file or commit them to GitHub.
+# ---------------------------------------------------------------------------
