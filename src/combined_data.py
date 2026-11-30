@@ -1,21 +1,21 @@
 
-import os
 import pandas as pd
+from s3_utils import read_csv, write_csv
 
 
 def combine_data():
-    # Load the three datasets
-    census = pd.read_csv(
+    # Load the three datasets from S3
+    census = read_csv(
         "data/raw/census_housing_2024.csv",
         dtype={"county_fips": str}
     )
 
-    fhfa = pd.read_csv(
+    fhfa = read_csv(
         "data/raw/fhfa_county_2024.csv",
         dtype={"county_fips": str}
     )
 
-    fred = pd.read_csv("data/raw/fred_mortgage_rates.csv")
+    fred = read_csv("data/raw/fred_mortgage_rates.csv")
 
     # Ensure county FIPS codes have five digits
     census["county_fips"] = census["county_fips"].str.zfill(5)
@@ -63,15 +63,13 @@ def combine_data():
     print("\nFirst five rows:")
     print(combined.head())
 
-    # Save the combined dataset
-    os.makedirs("data/processed", exist_ok=True)
-
-    combined.to_csv(
-        "data/processed/housing_combined_2024.csv",
-        index=False
+    # Save the combined dataset to S3
+    write_csv(
+        combined,
+        "data/processed/housing_combined_2024.csv"
     )
 
-    print("\nCombined dataset saved successfully!")
+    print("\nCombined dataset saved to S3 successfully!")
 
     return combined
 

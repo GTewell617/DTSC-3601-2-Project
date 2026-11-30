@@ -1,13 +1,14 @@
 
 import pandas as pd
-import os
+from s3_utils import read_csv, write_csv
 
 
 def clean_nc_housing():
+    # S3 key for the raw housing dataset
     file_path = "data/raw/nc_housing.csv"
 
-    # Load the dataset
-    df = pd.read_csv(file_path, low_memory=False)
+    # Load the dataset from S3
+    df = read_csv(file_path, low_memory=False)
 
     print("Original properties:", len(df))
 
@@ -86,16 +87,14 @@ def clean_nc_housing():
         (df["last_sold_price"].between(30000, 10000000))
     ].copy()
 
-    # Save the cleaned dataset
-    os.makedirs("data/processed", exist_ok=True)
-
-    df.to_csv(
-        "data/processed/nc_housing_cleaned.csv",
-        index=False
+    # Save the cleaned dataset to S3
+    write_csv(
+        df,
+        "data/processed/nc_housing_cleaned.csv"
     )
 
     print("Cleaned properties:", len(df))
-    print("Cleaned data saved successfully!")
+    print("Cleaned data saved to S3 successfully!")
 
     return df
 

@@ -1,17 +1,18 @@
 
-import os
 import pandas as pd
-import joblib
+
+from s3_utils import read_csv, write_csv, save_model
 
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 
-# Load the combined dataset
-df = pd.read_csv(
+# Load the combined dataset from S3
+df = read_csv(
     "data/processed/nc_housing_combined_2024.csv",
     parse_dates=["last_sold_date"],
     low_memory=False
@@ -56,8 +57,6 @@ print("Testing properties:", len(test_df))
 if train_df.empty or test_df.empty:
     raise ValueError("Training or testing dataset is empty.")
 
-os.makedirs("models", exist_ok=True)
-
 
 def train_and_evaluate(name, features, algorithm, filename):
     X_train = train_df[features]
@@ -85,7 +84,8 @@ def train_and_evaluate(name, features, algorithm, filename):
     print(f"RMSE: ${rmse:,.2f}")
     print(f"R² Score: {r2:.4f}")
 
-    joblib.dump(pipeline, filename)
+    # Save trained model to S3
+    save_model(pipeline, filename)
 
     return {
         "model": name,
@@ -141,24 +141,57 @@ results.append(train_and_evaluate(
     "models/nc_enhanced_forest.pkl"
 ))
 
-# Save feature lists for the future demo
-joblib.dump(
+# Baseline Gradient Boosting
+results.append(train_and_evaluate(
+    "Baseline Gradient Boosting",
+    baseline_features,
+    HistGradientBoostingRegressor(
+        max_iter=300,
+        learning_rate=0.1,
+        max_depth=10,
+        min_samples_leaf=20,
+        l2_regularization=1.0,
+        early_stopping=False,
+        random_state=42
+    ),
+    "models/nc_baseline_gboost.pkl"
+))
+
+# Enhanced Gradient Boosting
+results.append(train_and_evaluate(
+    "Enhanced Gradient Boosting",
+    enhanced_features,
+    HistGradientBoostingRegressor(
+        max_iter=300,
+        learning_rate=0.1,
+        max_depth=10,
+        min_samples_leaf=20,
+        l2_regularization=1.0,
+        early_stopping=False,
+        random_state=42
+    ),
+    "models/nc_enhanced_gboost.pkl"
+))
+
+# Save feature lists to S3
+save_model(
     baseline_features,
     "models/nc_baseline_features.pkl"
 )
 
-joblib.dump(
+save_model(
     enhanced_features,
     "models/nc_enhanced_features.pkl"
 )
 
-# Save comparison results
+# Save comparison results to S3
 results_df = pd.DataFrame(results)
-results_df.to_csv(
-    "data/processed/nc_model_comparison.csv",
-    index=False
+
+write_csv(
+    results_df,
+    "data/processed/nc_model_comparison.csv"
 )
 
 print("\nModel comparison:")
 print(results_df.to_string(index=False))
-print("\nAll models saved successfully!")
+print("\nAll models saved to S3 successfully!")

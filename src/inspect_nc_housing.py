@@ -1,10 +1,12 @@
 
-import pandas as pd
+from s3_utils import read_csv
 
-# Replace with your actual CSV filename
+
+# S3 key for the raw housing dataset
 file_path = "data/raw/nc_housing.csv"
 
-df = pd.read_csv(file_path, low_memory=False)
+# Load the dataset from S3
+df = read_csv(file_path, low_memory=False)
 
 print("First five rows:")
 print(df.head().to_string())

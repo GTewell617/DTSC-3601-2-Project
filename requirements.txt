@@ -1,8 +1,8 @@
-
-pandas
-numpy
-scikit-learn
-requests
-openpyxl
-joblib
+pandas==3.1.0
+numpy==2.4.6
+scikit-learn==1.9.1
+requests==2.34.2
+openpyxl==3.1.5
+joblib==1.6.0
+boto3==1.43.118
 streamlit

@@ -1,67 +1,71 @@
 
+import sys
 from pathlib import Path
 
-import pandas as pd
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.impute import SimpleImputer
-from sklearn.model_selection import train_test_split
-from sklearn.pipeline import Pipeline
-from sklearn.metrics import mean_absolute_error
+from sklearn.metrics import (
+    mean_absolute_error,
+    mean_squared_error,
+    r2_score
+)
+
 
 # Find the project folder
 project_dir = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(project_dir))
 
-# Load the small example dataset
-data_path = project_dir / "data/processed/nc_housing_sample.csv"
-df = pd.read_csv(data_path)
+from src.s3_utils import read_csv, load_model
 
-# Features used for the demonstration
-features = [
-    "beds",
-    "baths",
-    "sqft",
-    "lot_sqft",
-    "year_built",
-    "lat",
-    "lng",
-    "median_income",
-    "population",
-    "median_rent",
-    "housing_units",
-    "annual_price_change",
-    "house_price_index",
-    "mortgage_rate"
-]
 
-X = df[features]
-y = df["last_sold_price"]
-
-# Split the data for training and testing
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, random_state=42
+# Load the final trained model from S3
+model = load_model(
+    "models/nc_baseline_gboost.pkl"
 )
 
-# Train a small Random Forest model
-model = Pipeline([
-    ("imputer", SimpleImputer(strategy="median")),
-    ("forest", RandomForestRegressor(
-        n_estimators=20,
-        max_depth=10,
-        random_state=42
-    ))
-])
+# Load the model features from S3
+features = load_model(
+    "models/nc_baseline_features.pkl"
+)
 
-model.fit(X_train, y_train)
+# Load the combined dataset from S3
+df = read_csv(
+    "data/processed/nc_housing_combined_2024.csv",
+    parse_dates=["last_sold_date"],
+    low_memory=False
+)
+
+# Sort sales by date
+df = df.sort_values("last_sold_date")
+
+# Use the original testing period
+test_df = df[
+    df["last_sold_date"] >= "2024-10-01"
+].copy()
+
+if test_df.empty:
+    raise ValueError("Testing dataset is empty.")
+
+X_test = test_df[features]
+y_test = test_df["last_sold_price"]
+
+# Generate predictions using the trained model
+predictions = model.predict(X_test)
 
 # Evaluate the model
-predictions = model.predict(X_test)
 mae = mean_absolute_error(y_test, predictions)
+rmse = mean_squared_error(y_test, predictions) ** 0.5
+r2 = r2_score(y_test, predictions)
 
 print("North Carolina Housing Prediction Demo")
-print("Training records:", len(X_train))
+print("Model: Baseline Gradient Boosting")
 print("Testing records:", len(X_test))
-print(f"Mean Absolute Error: ${mae:,.2f}")
+
+print(f"\nMean Absolute Error: ${mae:,.2f}")
+print(f"Root Mean Squared Error: ${rmse:,.2f}")
+print(f"R² Score: {r2:.4f}")
 
 # Show an example prediction
-print(f"Example predicted price: ${predictions[0]:,.2f}")
+print("\nExample property features:")
+print(X_test.iloc[0].to_string())
+
+print(f"\nExample predicted price: ${predictions[0]:,.2f}")
 print(f"Actual recorded price: ${y_test.iloc[0]:,.2f}")

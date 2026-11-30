@@ -1,6 +1,6 @@
 
-import os
 import pandas as pd
+from s3_utils import read_csv, write_csv
 
 
 def format_fips(series):
@@ -14,22 +14,22 @@ def format_fips(series):
 
 
 def combine_nc_data():
-    # Load the four datasets
-    housing = pd.read_csv(
+    # Load the four datasets from S3
+    housing = read_csv(
         "data/processed/nc_housing_cleaned.csv",
         parse_dates=["last_sold_date"],
         low_memory=False
     )
 
-    census = pd.read_csv(
+    census = read_csv(
         "data/raw/census_housing_2024.csv"
     )
 
-    fhfa = pd.read_csv(
+    fhfa = read_csv(
         "data/raw/fhfa_county_2024.csv"
     )
 
-    fred = pd.read_csv(
+    fred = read_csv(
         "data/raw/fred_mortgage_rates.csv",
         parse_dates=["date"]
     )
@@ -93,7 +93,7 @@ def combine_nc_data():
     fred = fred.sort_values("date").copy()
     combined = combined.sort_values("last_sold_date").copy()
 
-    # Use only mortgage rates available before the sale date
+    # Use only mortgage rates available before or on the sale date
     combined = pd.merge_asof(
         combined,
         fred[["date", "mortgage_rate"]],
@@ -123,14 +123,12 @@ def combine_nc_data():
 
     print("Final combined records:", len(combined))
 
-    # Save combined data
-    os.makedirs("data/processed", exist_ok=True)
-
+    # Save combined data to S3
     output_path = "data/processed/nc_housing_combined_2024.csv"
 
-    combined.to_csv(output_path, index=False)
+    write_csv(combined, output_path)
 
-    print("Combined dataset saved to:", output_path)
+    print("Combined dataset saved to S3:", output_path)
 
 
 if __name__ == "__main__":

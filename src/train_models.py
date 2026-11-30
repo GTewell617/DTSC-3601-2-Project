@@ -1,5 +1,6 @@
 
 import pandas as pd
+from s3_utils import read_csv
 
 from sklearn.model_selection import train_test_split
 from sklearn.linear_model import LinearRegression
@@ -12,8 +13,8 @@ from sklearn.metrics import (
 
 
 def train_models():
-    # Load the combined housing dataset
-    df = pd.read_csv(
+    # Load the combined housing dataset from S3
+    df = read_csv(
         "data/processed/housing_combined_2024.csv"
     )
 
@@ -51,8 +52,8 @@ def train_models():
         n_estimators=100,
         random_state=42
     )
-    forest_model.fit(X_train, y_train)
 
+    forest_model.fit(X_train, y_train)
 
     # Display Random Forest feature importance
     importance = pd.DataFrame({
@@ -67,7 +68,6 @@ def train_models():
 
     print("\nRandom Forest Feature Importance:")
     print(importance.to_string(index=False))
-
 
     # Evaluate both models
     models = {

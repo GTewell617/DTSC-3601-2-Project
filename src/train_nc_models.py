@@ -1,7 +1,5 @@
 
-import os
-import pandas as pd
-import joblib
+from s3_utils import read_csv, save_model
 
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
@@ -13,8 +11,8 @@ from sklearn.metrics import (
 
 
 def train_nc_models():
-    # Load cleaned North Carolina housing data
-    df = pd.read_csv(
+    # Load cleaned North Carolina housing data from S3
+    df = read_csv(
         "data/processed/nc_housing_cleaned.csv",
         parse_dates=["last_sold_date"]
     )
@@ -33,7 +31,9 @@ def train_nc_models():
     target = "last_sold_price"
 
     # Remove rows missing model inputs
-    df = df.dropna(subset=features + [target, "last_sold_date"])
+    df = df.dropna(
+        subset=features + [target, "last_sold_date"]
+    )
 
     # Use older sales for training
     train_df = df[
@@ -92,26 +92,24 @@ def train_nc_models():
         print(f"RMSE: ${rmse:,.2f}")
         print(f"R² Score: {r2:.4f}")
 
-    # Save the models
-    os.makedirs("models", exist_ok=True)
-
-    joblib.dump(
+    # Save the models to S3
+    save_model(
         linear_model,
         "models/nc_linear_regression.pkl"
     )
 
-    joblib.dump(
+    save_model(
         forest_model,
         "models/nc_random_forest.pkl"
     )
 
     # Save the feature names for prediction
-    joblib.dump(
+    save_model(
         features,
         "models/nc_features.pkl"
     )
 
-    print("\nNorth Carolina models saved successfully!")
+    print("\nNorth Carolina models saved to S3 successfully!")
 
 
 if __name__ == "__main__":
