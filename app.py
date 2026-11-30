@@ -11,9 +11,6 @@ How it works:
      (no key needed), which returns lat/lng and the county.
   3. The final model, Baseline Gradient Boosting, is loaded from AWS S3
      through src/s3_utils.py and predicts the sale price.
-  4. Optionally, the app also compares the Random Forest and Enhanced
-     Gradient Boosting models. The enhanced models need county economic data,
-     which is read from the Census / FHFA / FRED files in S3.
 
 AWS access:
   - Locally: use your normal AWS credentials (aws configure, or the
@@ -46,33 +43,20 @@ except Exception:  # no secrets file
 import sys  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # repo root, like bin/run_demo.py
-from src.s3_utils import BUCKET_NAME, load_model as s3_load_model, read_csv as s3_read_csv  # noqa: E402
+from src.s3_utils import BUCKET_NAME, load_model as s3_load_model  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Models and features (names match src/train_nc_combined_models.py)
 # ---------------------------------------------------------------------------
 FINAL_MODEL = ("Baseline Gradient Boosting (final model)",
                "models/nc_baseline_gboost.pkl", "models/nc_baseline_features.pkl")
-COMPARISON_MODELS = [
-    ("Baseline Random Forest", "models/nc_baseline_forest.pkl", "models/nc_baseline_features.pkl"),
-    ("Enhanced Random Forest", "models/nc_enhanced_forest.pkl", "models/nc_enhanced_features.pkl"),
-    ("Enhanced Gradient Boosting", "models/nc_enhanced_gboost.pkl", "models/nc_enhanced_features.pkl"),
-]
-
 BASELINE_FEATURES = ["beds", "baths", "sqft", "lot_sqft", "year_built", "lat", "lng"]
-COUNTY_FEATURES = ["median_income", "population", "median_rent", "housing_units",
-                   "annual_price_change", "house_price_index"]
 
 SAMPLE_DATA = Path(__file__).resolve().parent / "data" / "processed" / "nc_housing_sample.csv"
 GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/geographies/onelineaddress"
 
 # Charlotte metro counties in NC (FIPS codes)
 CHARLOTTE_COUNTIES = {"37119", "37025", "37071", "37179", "37097", "37109", "37159", "37045", "37167"}
-
-
-def format_fips(series: pd.Series) -> pd.Series:
-    """Five-digit county FIPS strings, same as combined_nc_data.py."""
-    return pd.to_numeric(series, errors="coerce").astype("Int64").astype("string").str.zfill(5)
 
 
 # ---------------------------------------------------------------------------
@@ -101,28 +85,6 @@ def load_backup_model():
     ])
     model.fit(sample[BASELINE_FEATURES], sample["last_sold_price"])
     return model, BASELINE_FEATURES
-
-
-@st.cache_data(show_spinner="Loading county data from S3...")
-def load_county_data() -> tuple[pd.DataFrame, float]:
-    """County Census + FHFA values and the latest 2024 mortgage rate, from the raw
-    S3 files that combined_nc_data.py merges. Only needed for the enhanced models."""
-    census = s3_read_csv("data/raw/census_housing_2024.csv")
-    fhfa = s3_read_csv("data/raw/fhfa_county_2024.csv")
-    fred = s3_read_csv("data/raw/fred_mortgage_rates.csv", parse_dates=["date"])
-
-    for df in (census, fhfa):
-        df["county_fips"] = format_fips(df["county_fips"])
-
-    county = (
-        census[["county_fips", "median_income", "population", "median_rent", "housing_units"]]
-        .drop_duplicates("county_fips")
-        .merge(fhfa[["county_fips", "annual_price_change", "house_price_index"]]
-               .drop_duplicates("county_fips"), on="county_fips", how="left")
-    )
-    fred_2024 = fred[fred["date"].dt.year == 2024].sort_values("date")
-    latest_rate = float(fred_2024["mortgage_rate"].dropna().iloc[-1])
-    return county, latest_rate
 
 
 # ---------------------------------------------------------------------------
@@ -183,12 +145,6 @@ with st.form("predict_form"):
     sqft = c4.number_input("Living area (sq ft)", min_value=300, max_value=15000, value=2000, step=50)
     lot_sqft = c5.number_input("Lot size (sq ft)", min_value=500, max_value=5_000_000, value=10000, step=500)
 
-    compare = st.checkbox(
-        "Also compare with the Random Forest and Enhanced Gradient Boosting models",
-        disabled=using_backup,
-        help="Loads more models from S3. The Random Forest files are large, so the first run can take a while.",
-    )
-
     submitted = st.form_submit_button("Estimate value", type="primary")
 
 if submitted:
@@ -225,29 +181,6 @@ if submitted:
     st.metric("Estimated sale price", f"${final_price:,.0f}")
     st.caption("Baseline Gradient Boosting" + (" (backup model, sample data)" if using_backup else "")
                + " · Test-period MAE ≈ $88,000, R² 0.71")
-
-    # ---- Optional comparison ----
-    if compare and not using_backup:
-        rows = [{"Model": FINAL_MODEL[0], "Estimated price": f"${final_price:,.0f}"}]
-        county_row = None
-        for name, model_key, features_key in COMPARISON_MODELS:
-            try:
-                model, features = load_s3_model(model_key, features_key)
-                row = dict(house)
-                if any(f in features for f in COUNTY_FEATURES):
-                    if county_row is None:
-                        county_df, latest_rate = load_county_data()
-                        match = county_df[county_df["county_fips"] == geo["county_fips"]]
-                        county_row = match[COUNTY_FEATURES].iloc[0].to_dict() if not match.empty else {}
-                        county_row["mortgage_rate"] = latest_rate
-                    row.update(county_row)
-                X = pd.DataFrame([row]).reindex(columns=features)  # missing values -> imputer
-                rows.append({"Model": name, "Estimated price": f"${float(model.predict(X)[0]):,.0f}"})
-            except Exception as e:
-                rows.append({"Model": name, "Estimated price": f"Not available ({type(e).__name__})"})
-        st.subheader("Model comparison")
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-        st.caption("Enhanced models also use county Census/FHFA data and the latest 2024 mortgage rate.")
 
     st.map(pd.DataFrame({"lat": [geo["lat"]], "lon": [geo["lng"]]}), zoom=13)
 
