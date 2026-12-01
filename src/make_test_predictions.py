@@ -1,21 +1,15 @@
 """
-Create a predictions file for Tableau.
+Creates a predictions file for Tableau.
 
-Loads the final model (Baseline Gradient Boosting) and the combined dataset
-from S3, predicts prices for the October-December 2024 test period, and saves
-actual vs. predicted prices back to S3 as:
+Saves actual vs. predicted prices back to S3 as: data/processed/nc_test_predictions.csv
 
-    data/processed/nc_test_predictions.csv
-
-Run from the repo root (needs AWS access, like the other scripts):
-    python3 src/make_test_predictions.py
 """
 import pandas as pd
 
 from s3_utils import read_csv, write_csv, load_model
 
 
-# Charlotte metro counties in NC (FIPS codes)
+# Charlotte metro FIPS codes
 CHARLOTTE_COUNTIES = {
     "37119", "37025", "37071", "37179", "37097",
     "37109", "37159", "37045", "37167"
@@ -23,7 +17,7 @@ CHARLOTTE_COUNTIES = {
 
 
 def format_fips(series):
-    # Convert county FIPS values into five-digit strings
+    # Convert county FIPS values into strings
     return (
         pd.to_numeric(series, errors="coerce")
         .astype("Int64")
@@ -33,7 +27,7 @@ def format_fips(series):
 
 
 def price_band(price):
-    # Group homes into price ranges for coloring and filtering in Tableau
+    # Group homes into price ranges
     if price < 200_000:
         return "1. Under $200K"
     if price < 400_000:
@@ -67,13 +61,13 @@ def make_test_predictions():
     test_df["predicted_price"] = model.predict(test_df[features])
     test_df["actual_price"] = test_df["last_sold_price"]
 
-    # Error columns (positive error = model guessed too high)
+    # Error columns
     test_df["error"] = test_df["predicted_price"] - test_df["actual_price"]
     test_df["abs_error"] = test_df["error"].abs()
     test_df["pct_error"] = test_df["error"] / test_df["actual_price"] * 100
     test_df["price_band"] = test_df["actual_price"].apply(price_band)
 
-    # County names from the Census file, plus a Charlotte metro flag
+    # County names from the Census file
     test_df["county_fips"] = format_fips(test_df["county_fips"])
     try:
         census = read_csv("data/raw/census_housing_2024.csv")
