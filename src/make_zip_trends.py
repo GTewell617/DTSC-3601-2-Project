@@ -1,17 +1,9 @@
 """
-ZIP-code price trends for the Charlotte metro (gentrification signal chart).
-
-Reads the cleaned sales data from S3, calculates median price per square foot
-for each ZIP code and year, and measures growth between START_YEAR and END_YEAR.
-ZIP codes that started below the metro's typical price AND grew faster than the
-metro's typical growth are flagged as "Lower-cost, fast-rising".
+ZIP-code price trends for the Charlotte metro 
 
 Saves two files to S3 for Tableau:
-    data/processed/charlotte_zip_price_growth.csv   (one row per ZIP: quadrant chart + map)
-    data/processed/charlotte_zip_trends_by_year.csv (one row per ZIP and year: line charts)
-
-Run from the repo root (needs AWS access, like the other scripts):
-    python3 src/make_zip_trends.py
+    data/processed/charlotte_zip_price_growth.csv
+    data/processed/charlotte_zip_trends_by_year.csv
 """
 import pandas as pd
 
@@ -19,8 +11,8 @@ from s3_utils import read_csv, write_csv
 
 
 START_YEAR = 2020
-END_YEAR = 2024        # matches the rest of the project; change to 2025 to extend
-MIN_SALES = 20         # minimum sales in a ZIP in BOTH years to be included
+END_YEAR = 2024
+MIN_SALES = 20
 
 # Charlotte metro counties in NC (FIPS -> name)
 CHARLOTTE_COUNTIES = {
@@ -31,7 +23,7 @@ CHARLOTTE_COUNTIES = {
 
 
 def format_code(series, width):
-    # Turn numeric codes (e.g. 28204.0) into fixed-width strings ("28204")
+    # Turn numeric codes into fixed-width strings
     return (
         pd.to_numeric(series, errors="coerce")
         .astype("Int64")
@@ -65,7 +57,7 @@ def make_zip_trends():
     print("\nSales per year (last-sold data: earlier years have fewer homes):")
     print(df["year"].value_counts().sort_index().to_string())
 
-    # ---- One row per ZIP and year ----
+    #One row per ZIP and year
     by_year = (
         df.groupby(["zip", "year"])
         .agg(
@@ -79,7 +71,7 @@ def make_zip_trends():
         .reset_index()
     )
 
-    # ---- One row per ZIP: start vs end year ----
+    #One row per ZIP: start vs end year
     start = by_year[by_year["year"] == START_YEAR].set_index("zip")
     end = by_year[by_year["year"] == END_YEAR].set_index("zip")
 
@@ -125,7 +117,7 @@ def make_zip_trends():
     growth["growth_cutoff"] = growth_cut
     growth = growth.reset_index().rename(columns={"index": "zip"})
 
-    # Round for readability (keep lat/lng precise for maps)
+    # Round for readability
     round_cols = [c for c in growth.columns if c.startswith(("price_per_sqft", "median_price"))]
     growth[round_cols + ["pct_growth", "start_price_cutoff", "growth_cutoff"]] = (
         growth[round_cols + ["pct_growth", "start_price_cutoff", "growth_cutoff"]].round(2)
