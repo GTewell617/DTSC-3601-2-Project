@@ -2,20 +2,12 @@
 Housing Value Prediction Tool - Streamlit app
 Happy Crabs group: Gabriel Tewell, Medha Modini, Assmaa Hassan
 
-Place this file in the repo root (next to README.md) and run:
-    streamlit run app.py
-
 How it works:
   1. The user enters an address and the home's details.
-  2. The address is geocoded with the free U.S. Census Geocoder API
-     (no key needed), which returns lat/lng and the county.
+  2. The address is geocoded with the free U.S. Census Geocoder API, which returns lat/lng and the county.
   3. The final model, Baseline Gradient Boosting, is loaded from AWS S3
-     through src/s3_utils.py and predicts the sale price.
+     and predicts the sale price.
 
-AWS access:
-  - Locally: use your normal AWS credentials (aws configure, or the
-    AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY environment variables).
-  - Streamlit Cloud: put them in the app's Settings -> Secrets (see bottom of file).
 """
 import os
 from pathlib import Path
@@ -26,12 +18,8 @@ import streamlit as st
 
 st.set_page_config(page_title="NC Housing Value Predictor", page_icon="🏠", layout="centered")
 
-# ---------------------------------------------------------------------------
+
 # AWS credentials from Streamlit Secrets -> environment variables.
-# This must happen BEFORE s3_utils is imported, because s3_utils creates the
-# boto3 client when it is imported. Locally, without a secrets file, this is
-# skipped and boto3 uses your normal AWS configuration.
-# ---------------------------------------------------------------------------
 try:
     for _name in ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
                   "AWS_DEFAULT_REGION", "S3_BUCKET_NAME"]:
@@ -45,9 +33,8 @@ import sys  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # repo root, like bin/run_demo.py
 from src.s3_utils import BUCKET_NAME, load_model as s3_load_model  # noqa: E402
 
-# ---------------------------------------------------------------------------
+
 # Models and features (names match src/train_nc_combined_models.py)
-# ---------------------------------------------------------------------------
 FINAL_MODEL = ("Baseline Gradient Boosting (final model)",
                "models/nc_baseline_gboost.pkl", "models/nc_baseline_features.pkl")
 BASELINE_FEATURES = ["beds", "baths", "sqft", "lot_sqft", "year_built", "lat", "lng"]
@@ -59,9 +46,7 @@ GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/geographies/onelineadd
 CHARLOTTE_COUNTIES = {"37119", "37025", "37071", "37179", "37097", "37109", "37159", "37045", "37167"}
 
 
-# ---------------------------------------------------------------------------
 # Loading from S3 (cached so each file is downloaded once per app start)
-# ---------------------------------------------------------------------------
 @st.cache_resource(show_spinner="Loading model from S3...")
 def load_s3_model(model_key: str, features_key: str):
     """Returns (model, features). Raises if the files can't be read from S3."""
@@ -87,9 +72,8 @@ def load_backup_model():
     return model, BASELINE_FEATURES
 
 
-# ---------------------------------------------------------------------------
-# Address lookup (free Census Geocoder, no key)
-# ---------------------------------------------------------------------------
+
+# Address lookup
 @st.cache_data(show_spinner=False, ttl=24 * 3600)
 def geocode_address(address: str) -> dict | None:
     params = {"address": address, "benchmark": "Public_AR_Current",
@@ -110,9 +94,7 @@ def geocode_address(address: str) -> dict | None:
     }
 
 
-# ---------------------------------------------------------------------------
 # Page
-# ---------------------------------------------------------------------------
 st.title("🏠 NC Housing Value Predictor")
 st.write(
     "Enter a Charlotte-area address and a few details about the home. The app estimates "
@@ -189,13 +171,3 @@ if submitted:
 
     st.caption("This is an estimate based on 2024 sales, not a professional appraisal "
                "(see Current Limitations in the README).")
-
-# ---------------------------------------------------------------------------
-# Streamlit Cloud secrets (Settings -> Secrets), using your own AWS keys:
-#
-#   AWS_ACCESS_KEY_ID = "..."
-#   AWS_SECRET_ACCESS_KEY = "..."
-#   AWS_DEFAULT_REGION = "us-east-1"
-#
-# Never put real keys in this file or commit them to GitHub.
-# ---------------------------------------------------------------------------
